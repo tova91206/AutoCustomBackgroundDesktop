@@ -3,18 +3,30 @@
     "taskName": "ChangeWallpaperEveryDay"
   },
   "github": {
-    "username": "TsofnatMaman",
+    "username": "tova91206",
     "repository": "AutoCustomBackgroundDesktop",
     "branch": "main",
-    "imagePath": "backgrounds/1.jpg"
+    "imagePath": "backgrounds/2026-12-23.jpg.enc"
   },
   "wallpaper": {
-    "targetDate": "2099-12-31",
-    "text": "...עוד {days} ימים",
-    "time": "00:30",
+    "targetDate": "2027-01-21",
+    "text": "",
+    "time": "16:20",
+    "daily": {
+      "imagePath": "backgrounds/{date}.jpg.enc",
+      "firstDate": "2026-12-23",
+      "lastDate": "2027-01-21",
+      "afterImagePath": "backgrounds/after.jpg.enc",
+      "removeDate": "2027-02-21",
+      "sunset": {
+        "latitude": 31.7683,
+        "longitude": 35.2137,
+        "timeZone": "Israel Standard Time"
+      }
+    },
     "targets": {
       "desktop": true,
-      "lockScreen": false
+      "lockScreen": true
     }
   }
 }

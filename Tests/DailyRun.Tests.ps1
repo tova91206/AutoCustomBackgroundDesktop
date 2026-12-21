@@ -33,6 +33,32 @@ BeforeAll {
         } | ConvertTo-Json -Depth 3
     }
 
+    function New-DailyConfigJson([int]$FirstDay = -3, [int]$LastDay = 3, [int]$RemoveDay = 30, [bool]$LockScreen = $false) {
+        # A picture for each date, from $FirstDay to $LastDay days from today, then
+        # after.png until $RemoveDay. Pictures change at sunset in Jerusalem.
+        $day = { param($offset) (Get-Date).Date.AddDays($offset).ToString('yyyy-MM-dd') }
+        @{
+            system    = @{ taskName = 'Test' }
+            github    = @{ username = 'user'; repository = 'repo'; branch = 'main'; imagePath = 'backgrounds/1.png' }
+            wallpaper = @{
+                targetDate = & $day $LastDay; text = ''; time = '16:20'
+                daily      = @{
+                    imagePath = 'backgrounds/{date}.png'; afterImagePath = 'backgrounds/after.png'
+                    firstDate = & $day $FirstDay; lastDate = & $day $LastDay; removeDate = & $day $RemoveDay
+                    sunset = @{ latitude = 31.7683; longitude = 35.2137; timeZone = 'Israel Standard Time' }
+                }
+                targets    = @{ desktop = $true; lockScreen = $LockScreen }
+            }
+        } | ConvertTo-Json -Depth 5
+    }
+
+    function Set-DailyPictures([int]$From, [int]$To, [string]$Rgb) {
+        # The same picture for each date, so that the test does not depend on the time of day.
+        foreach ($offset in $From..$To) {
+            Set-File "$env:TEST_REMOTE\backgrounds\$((Get-Date).Date.AddDays($offset).ToString('yyyy-MM-dd')).png" (New-ImageBytes $Rgb)
+        }
+    }
+
     function Set-File([string]$Path, $Content) {
         New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
         if ($Content -is [byte[]]) { [IO.File]::WriteAllBytes($Path, $Content) }
@@ -80,7 +106,14 @@ function Get-RemoteBytes([string]$Url, [long]$MaxBytes) {
 }
 '@
         Set-File "$appDir\Src\Modules\Wallpaper.psm1" @'
-function Set-DesktopWallpaper([string]$Path) { Set-Content (Join-Path $env:TEST_OUT 'desktop.txt') $Path }
+function Set-DesktopWallpaper([string]$Path) {
+    Set-Content (Join-Path $env:TEST_OUT 'desktop.txt') $Path
+    Add-Content (Join-Path $env:TEST_OUT 'desktop-count.txt') 'set'
+}
+function Get-DesktopWallpaper {
+    $file = Join-Path $env:TEST_OUT 'desktop.txt'
+    if (Test-Path $file) { (Get-Content $file -Raw).Trim() }
+}
 function Set-LockScreenImage([string]$Path) { Set-Content (Join-Path $env:TEST_OUT 'lockscreen.txt') $Path }
 '@
         Set-File "$appDir\Src\Modules\KeyPrompt.psm1" @'
@@ -337,6 +370,81 @@ Set-Content -LiteralPath (Join-Path $env:TEST_OUT 'uninstalled.txt') -Value $PSS
             Start-Sleep -Seconds 2
             Test-Path "$env:TEST_OUT\uninstalled.txt" | Should -BeFalse
             Test-Path $appDir | Should -BeTrue
+        }
+    }
+
+    Context 'a picture for each date' {
+        BeforeEach {
+            Set-File "$appDir\Src\config.json" (New-DailyConfigJson)
+            Set-File "$env:TEST_REMOTE\Src\config.json" (New-DailyConfigJson)
+        }
+
+        It 'shows the picture of the date as it is, without drawing on it' {
+            Set-DailyPictures -1 1 $green
+
+            Invoke-DailyRun | Should -Be 0
+            Get-WallpaperColor | Should -Be $green
+            Get-Content "$env:TEST_OUT\desktop.txt" | Should -BeLike '*\wallpaper_countdown_images\desktop-*.png'
+            $bitmap = [Drawing.Bitmap]::new("$env:TEMP\wallpaper_countdown_images\wallpaper.png")
+            try { $pixel = $bitmap.GetPixel(500, 300); "$($pixel.R),$($pixel.G),$($pixel.B)" | Should -Be $green }
+            finally { $bitmap.Dispose() }
+        }
+
+        It 'does nothing more while the same picture is shown' {
+            Set-DailyPictures -1 1 $green
+            Invoke-DailyRun | Should -Be 0
+            Invoke-DailyRun | Should -Be 0
+            @(Get-Content "$env:TEST_OUT\desktop-count.txt").Count | Should -Be 1
+        }
+
+        It 'sets the picture again when the desktop shows another' {
+            Set-DailyPictures -1 1 $green
+            Invoke-DailyRun | Should -Be 0
+            Set-Content "$env:TEST_OUT\desktop.txt" 'C:\other.jpg'
+
+            Invoke-DailyRun | Should -Be 0
+            @(Get-Content "$env:TEST_OUT\desktop-count.txt").Count | Should -Be 2
+        }
+
+        It 'sets the lock screen too when asked' {
+            Set-File "$env:TEST_REMOTE\Src\config.json" (New-DailyConfigJson -LockScreen $true)
+            Set-DailyPictures -1 1 $green
+
+            Invoke-DailyRun | Should -Be 0
+            Test-Path "$env:TEST_OUT\lockscreen.txt" | Should -BeTrue
+        }
+
+        It 'shows nothing before the first date' {
+            Set-File "$env:TEST_REMOTE\Src\config.json" (New-DailyConfigJson -FirstDay 5 -LastDay 10)
+            Set-DailyPictures -1 10 $green
+
+            Invoke-DailyRun | Should -Be 0
+            Test-Path "$env:TEST_OUT\desktop.txt" | Should -BeFalse
+        }
+
+        It 'keeps the wallpaper when the picture of the date is missing' {
+            Invoke-DailyRun | Should -Be 0
+            Test-Path "$env:TEST_OUT\desktop.txt" | Should -BeFalse
+        }
+
+        It 'shows the picture for after the last date' {
+            Set-File "$env:TEST_REMOTE\Src\config.json" (New-DailyConfigJson -FirstDay -10 -LastDay -5)
+            Set-DailyPictures -10 1 $green
+            Set-File "$env:TEST_REMOTE\backgrounds\after.png" (New-ImageBytes $blue)
+
+            Invoke-DailyRun | Should -Be 0
+            Get-WallpaperColor | Should -Be $blue
+        }
+
+        It 'uninstalls the app on the remove date' {
+            Set-File "$env:TEST_REMOTE\Src\config.json" (New-DailyConfigJson -FirstDay -20 -LastDay -10 -RemoveDay -1)
+            Set-File "$env:TEST_REMOTE\backgrounds\after.png" (New-ImageBytes $blue)
+
+            Invoke-DailyRun | Should -Be 0
+            $deadline = (Get-Date).AddSeconds(30)
+            while (-not (Test-Path "$env:TEST_OUT\uninstalled.txt") -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+            Test-Path "$env:TEST_OUT\uninstalled.txt" | Should -BeTrue
+            Test-Path "$env:TEST_OUT\desktop.txt" | Should -BeFalse
         }
     }
 }

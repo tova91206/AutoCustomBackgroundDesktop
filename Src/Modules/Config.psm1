@@ -28,7 +28,25 @@ function Test-Config($Config, $Installed) {
         $Config.github.branch -match '^[\w./-]+$' -and $Config.github.branch -notmatch '\.\.' -and
         (Get-SafeImagePath $Config.github.imagePath) -and
         $Config.wallpaper.text -is [string] -and
-        ($Config.wallpaper.targetDate -as [datetime])
+        ($Config.wallpaper.targetDate -as [datetime]) -and
+        (-not $Config.wallpaper.daily -or (Test-DailyConfig $Config.wallpaper.daily))
+    )
+}
+
+function Test-DailyConfig($Daily) {
+    # True when wallpaper.daily (see Schedule.psm1) has safe picture paths and valid dates
+    # and place.
+    $sunset = $Daily.sunset
+    return [bool](
+        $Daily.imagePath -is [string] -and $Daily.imagePath.Contains('{date}') -and
+        (Get-SafeImagePath $Daily.imagePath.Replace('{date}', '2000-01-01')) -and
+        ($Daily.firstDate -as [datetime]) -and
+        (-not $Daily.lastDate -or ($Daily.lastDate -as [datetime])) -and
+        (-not $Daily.removeDate -or ($Daily.removeDate -as [datetime])) -and
+        (-not $Daily.afterImagePath -or (Get-SafeImagePath $Daily.afterImagePath)) -and
+        (-not $sunset -or (
+            ($sunset.latitude -as [double]) -ne $null -and [Math]::Abs([double]$sunset.latitude) -lt 66 -and
+            ($sunset.longitude -as [double]) -ne $null -and [Math]::Abs([double]$sunset.longitude) -le 180))
     )
 }
 
@@ -36,4 +54,4 @@ function Get-DaysRemaining($Config) {
     return ([datetime]$Config.wallpaper.targetDate - (Get-Date).Date).Days
 }
 
-Export-ModuleMember -Function Get-SafeImagePath, Test-Config, Get-DaysRemaining
+Export-ModuleMember -Function Get-SafeImagePath, Test-Config, Test-DailyConfig, Get-DaysRemaining

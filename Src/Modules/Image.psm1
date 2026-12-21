@@ -15,9 +15,13 @@ function Test-ImageBytes([byte[]]$Bytes) {
 
 function Export-CountdownImage([string]$BasePath, [string]$OutputPath, [string]$Text) {
     # Draws $Text in the middle of the image, with a shadow on a dark translucent box,
-    # and saves the result as PNG.
+    # and saves the result as PNG. Without text the image is saved as it is.
     $source = [Drawing.Image]::FromFile($BasePath)
     try { $bitmap = [Drawing.Bitmap]::new($source) } finally { $source.Dispose() }
+    if (-not $Text) {
+        try { $bitmap.Save($OutputPath, [Drawing.Imaging.ImageFormat]::Png) } finally { $bitmap.Dispose() }
+        return
+    }
 
     try {
         $graphics = [Drawing.Graphics]::FromImage($bitmap)

@@ -15,7 +15,7 @@ param(
 )
 
 # Set by .github/workflows/auto-update-config.yml from the repository and branch.
-$githubUsername = 'TsofnatMaman'
+$githubUsername = 'tova91206'
 $githubRepoName = 'AutoCustomBackgroundDesktop'
 $githubBranchName = 'main'
 
@@ -123,7 +123,12 @@ function Initialize-Installation {
     $script:TargetDate = $Config.wallpaper.targetDate -as [datetime]
     if (-not $TargetDate) { throw 'config.json has no valid wallpaper.targetDate.' }
     if (-not ($Config.wallpaper.time -as [datetime])) { throw 'config.json has no valid wallpaper.time.' }
-    $script:DaysLeft = ($TargetDate - (Get-Date).Date).Days
+    # A picture for each date (see Modules/Schedule.psm1), which changes at sunset when
+    # it has a place, until the date the app removes itself.
+    $script:Daily = $Config.wallpaper.daily
+    $script:AtSunset = [bool]($Daily -and $Daily.sunset)
+    $script:EndDate = if ($Daily -and $Daily.removeDate) { [datetime]$Daily.removeDate } else { $TargetDate }
+    $script:DaysLeft = ($EndDate - (Get-Date).Date).Days
     $script:Choices = @{
         Time       = $Config.wallpaper.time
         Desktop    = $Config.wallpaper.targets.desktop -ne $false
@@ -183,12 +188,26 @@ function Save-Settings([string]$AppDir, [bool]$Desktop, [bool]$LockScreen) {
     if ($Choices.Key) { Save-WpeKey (Join-Path $AppDir 'key.dat') $Choices.Key }
 }
 
-function Register-Task([string]$Name, [string]$AppDir, [string]$Time, [string]$Account) {
+function New-RepeatingTrigger([string]$At, [timespan]$Every, [timespan]$For) {
+    # Daily from $At, then again every $Every for $For.
+    $trigger = New-ScheduledTaskTrigger -Daily -At $At
+    $trigger.Repetition = (New-ScheduledTaskTrigger -Once -At $At -RepetitionInterval $Every -RepetitionDuration $For).Repetition
+    return $trigger
+}
+
+function Register-Task([string]$Name, [string]$AppDir, [string]$Time, [string]$Account, [bool]$AtSunset) {
     $action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "`"$AppDir\Src\run_hidden.vbs`""
     # The logon of this user only: a task that starts at any user's logon needs
     # administrator rights.
     $triggers = @(
-        New-ScheduledTaskTrigger -Daily -At $Time
+        if ($AtSunset) {
+            # Every 5 minutes from $Time for an hour and a half, to change the picture
+            # within minutes of sunset, and every hour in case the computer was offline.
+            # A run whose picture is already shown does nothing.
+            New-RepeatingTrigger $Time (New-TimeSpan -Minutes 5) (New-TimeSpan -Minutes 90)
+            New-RepeatingTrigger '00:05' (New-TimeSpan -Hours 1) (New-TimeSpan -Hours 23)
+        }
+        else { New-ScheduledTaskTrigger -Daily -At $Time }
         New-ScheduledTaskTrigger -AtLogOn -User $Account
     )
     # Runs late if the computer was off at the set time, and also on battery.
@@ -219,7 +238,7 @@ function Invoke-FirstRun([string]$TaskName) {
 $InstallSteps = @(
     @{ Name = 'העתקת הקבצים'; Action = { Install-Files $Zip $AppDir } }
     @{ Name = 'שמירת ההגדרות'; Action = { Save-Settings $AppDir $Choices.Desktop $Choices.LockScreen } }
-    @{ Name = 'רישום העדכון היומי'; Action = { Register-Task $TaskName $AppDir $Choices.Time $User.Account } }
+    @{ Name = 'רישום העדכון היומי'; Action = { Register-Task $TaskName $AppDir $Choices.Time $User.Account $AtSunset } }
     @{
         Name   = 'עדכון ראשון של הרקע'
         Action = {
@@ -312,9 +331,16 @@ function New-WallpaperPreview([string]$Text) {
 }
 
 function Show-Welcome {
+    $about, $caption = if ($Daily) {
+        $change = if ($AtSunset) { 'בכל ערב בשקיעה' } else { 'בכל יום' }
+        "רקע המחשב יתחלף $change, החל מ-$(Get-HebrewDate ([datetime]$Daily.firstDate)).", "רקע חדש $change"
+    }
+    else {
+        "רקע המחשב יציג ספירה לאחור עד $(Get-HebrewDate $TargetDate), ויתעדכן בכל יום.", $Config.wallpaper.text.Replace('{days}', $DaysLeft)
+    }
     Show-Page 'ברוכים הבאים' 'מה יותקן' @(
-        (New-Label "רקע המחשב יציג ספירה לאחור עד $(Get-HebrewDate $TargetDate), ויתעדכן בכל יום." 11)
-        (New-WallpaperPreview $Config.wallpaper.text.Replace('{days}', $DaysLeft))
+        (New-Label $about 11)
+        (New-WallpaperPreview $caption)
         (New-Label "ההתקנה היא עבור המשתמש $($User.Account)." 10 Gray)
     )
     Set-Buttons 'הבא' { Show-Settings } 'ביטול' { $Window.Form.Close() }
@@ -322,7 +348,7 @@ function Show-Welcome {
 
 function Show-Ended {
     Show-Page 'הספירה כבר הסתיימה' '' @(
-        (New-Label "תאריך היעד, $(Get-HebrewDate $TargetDate), כבר עבר, ולכן אין מה להתקין." 11)
+        (New-Label "תאריך הסיום, $(Get-HebrewDate $EndDate), כבר עבר, ולכן אין מה להתקין." 11)
     )
     Set-Buttons 'סגירה' { $Window.Form.Close() }
 }
@@ -336,12 +362,15 @@ function Show-Settings {
     foreach ($box in $DesktopBox, $LockBox) { $box.add_CheckedChanged($requireOne) }
     $TimeBox.Controls[0].add_TextChanged($requireOne)
 
-    Show-Page 'הגדרות' 'מתי ואיפה להציג את הספירה' @(
-        (New-Card @(
-            (New-Label 'באיזו שעה לעדכן את הרקע בכל יום?' 11 -Bold)
-            (New-Label 'בשעון של 24 שעות. הרקע מתעדכן גם בכל כניסה למחשב.' 9.5 Gray)
-            $TimeBox
-        ))
+    # At sunset there is no time to choose.
+    Show-Page 'הגדרות' $(if ($AtSunset) { 'איפה להציג את הרקע' } else { 'מתי ואיפה להציג את הספירה' }) @(
+        if (-not $AtSunset) {
+            (New-Card @(
+                (New-Label 'באיזו שעה לעדכן את הרקע בכל יום?' 11 -Bold)
+                (New-Label 'בשעון של 24 שעות. הרקע מתעדכן גם בכל כניסה למחשב.' 9.5 Gray)
+                $TimeBox
+            ))
+        }
         (New-Card @(
             (New-Label 'איפה להציג את הספירה?' 11 -Bold)
             $DesktopBox
@@ -413,9 +442,15 @@ function Show-Done {
     }
 
     $places = @(if ($Choices.Desktop) { 'שולחן העבודה' }; if ($Choices.LockScreen) { 'מסך הנעילה' }) -join ' ועל '
+    $done = if (-not $Daily) { "הספירה מוצגת על $places ומתעדכנת בכל יום בשעה $($Choices.Time). כך היא נראית עכשיו:" }
+    elseif (-not (Test-Path $wallpaper)) {
+        $first = Get-HebrewDate ([datetime]$Daily.firstDate)
+        "הרקע הראשון יופיע על $places $(if ($AtSunset) { "בשקיעה שלפני $first" } else { "ב-$first" })."
+    }
+    else { "הרקע מוצג על $places ומתחלף $(if ($AtSunset) { 'בכל ערב בשקיעה' } else { 'בכל יום' }). כך הוא נראה עכשיו:" }
     Show-Page 'ההתקנה הסתיימה' 'הכול מוכן' @(
-        (New-Label "הספירה מוצגת על $places ומתעדכנת בכל יום בשעה $($Choices.Time). כך היא נראית עכשיו:" 11)
-        $picture
+        (New-Label $done 11)
+        if (Test-Path $wallpaper) { $picture }
     )
     Set-Buttons 'סיום' { $Window.Form.Close() }
 }
@@ -440,7 +475,7 @@ function Show-Failure([string]$Message) {
 try {
     if ($Silent) {
         Initialize-Installation
-        if ($DaysLeft -le 0) { throw "The target date $($Config.wallpaper.targetDate) has passed; there is nothing to install." }
+        if ($DaysLeft -le 0) { throw "The end date $($EndDate.ToString('yyyy-MM-dd')) has passed; there is nothing to install." }
         Install-App | Out-Null
     }
     else {

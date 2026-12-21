@@ -2,10 +2,15 @@
 # from GitHub, draws the countdown on the image and sets it as the wallpaper. On the
 # target date it uninstalls the app instead. The only pictures kept on the computer are
 # today's, in %TEMP%.
+#
+# With wallpaper.daily in config.json (see Modules/Schedule.psm1) each date has its own
+# picture, which replaces the previous one at sunset. The task then runs every few
+# minutes around sunset and every hour, and a run whose picture is already shown
+# does nothing.
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-foreach ($module in 'Config', 'Remote', 'Crypto', 'KeyPrompt', 'Image', 'Wallpaper') {
+foreach ($module in 'Config', 'Remote', 'Crypto', 'KeyPrompt', 'Image', 'Wallpaper', 'Schedule') {
     Import-Module "$PSScriptRoot/Modules/$module.psm1"
 }
 
@@ -99,11 +104,11 @@ function Get-RemoteImage([string]$Url) {
     return , $image
 }
 
-function Get-BaseImage($Config) {
+function Get-BaseImage($Config, [string]$ImagePath = $Config.github.imagePath) {
     # Returns the path of the image to draw on: a fresh download, else the last one. It is
     # downloaded each time, and the only picture kept on the computer, in %TEMP%.
-    $imagePath = Get-SafeImagePath $Config.github.imagePath
-    if (-not $imagePath) { throw "Unsupported github.imagePath: $($Config.github.imagePath)" }
+    $imagePath = Get-SafeImagePath $ImagePath
+    if (-not $imagePath) { throw "Unsupported image path: $ImagePath" }
 
     $lastDownload = Join-Path $ImagesDir 'base-image'
     $image = Get-RemoteImage (Get-RawUrl $Config $imagePath)
@@ -118,20 +123,11 @@ function Get-BaseImage($Config) {
 New-Item -ItemType Directory -Force -Path $LogDir, $CacheDir, $ImagesDir | Out-Null
 Get-ChildItem $LogDir -Filter 'daily_run_*.log' | Sort-Object Name -Descending | Select-Object -Skip 30 | Remove-Item
 
-try {
-    $config = Update-Config
-    $days = Get-DaysRemaining $config
-    if ($days -le 0) {
-        Write-Log 'The countdown is over; uninstalling.'
-        Start-Uninstall
-        exit 0
-    }
-
-    $text = $config.wallpaper.text.Replace('{days}', $days)
+function Show-Wallpaper($Config, [string]$BasePath, [string]$Text) {
     $wallpaper = Join-Path $ImagesDir 'wallpaper.png'
-    Export-CountdownImage (Get-BaseImage $config) $wallpaper $text
+    Export-CountdownImage $BasePath $wallpaper $Text
 
-    $targets = Get-Targets $config
+    $targets = Get-Targets $Config
     if ($targets.desktop -ne $false) {
         # A copy with a new name each time: for a path it already shows, Windows can keep
         # the old picture on the desktop although the file changed.
@@ -148,6 +144,69 @@ try {
         Set-Content -LiteralPath (Join-Path $CacheDir 'lockscreen-applied.flag') -Value ''
         Write-Log 'Lock screen set.'
     }
+}
+
+function Test-Shown($Config, [string]$Stamp) {
+    # True when the picture named by $Stamp was set by an earlier run and is still the
+    # desktop wallpaper.
+    $shownFile = Join-Path $CacheDir 'shown.txt'
+    if (-not (Test-Path $shownFile) -or (Get-Content -LiteralPath $shownFile -Raw).Trim() -ne $Stamp) { return $false }
+    if (-not (Test-Path (Join-Path $ImagesDir 'wallpaper.png'))) { return $false }
+    if ((Get-Targets $Config).desktop -eq $false) { return $true }
+    $desktop = Get-DesktopWallpaper
+    return [bool]($desktop -and $desktop.StartsWith($ImagesDir, [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $desktop))
+}
+
+function Invoke-Countdown {
+    $config = Update-Config
+    $days = Get-DaysRemaining $config
+    if ($days -le 0) {
+        Write-Log 'The countdown is over; uninstalling.'
+        Start-Uninstall
+        return
+    }
+    Show-Wallpaper $config (Get-BaseImage $config) $config.wallpaper.text.Replace('{days}', $days)
+}
+
+function Invoke-DailyPicture($Config) {
+    # $Config is the local config.json: when its picture is already shown, the repository
+    # is not asked at all.
+    $picture = Get-DailyPicture $Config ([datetime]::UtcNow)
+    if (-not $picture.Remove -and $picture.Path -and (Test-Shown $Config "$($picture.Date.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)) $($picture.Path)")) { return }
+
+    $Config = Update-Config
+    if (-not $Config.wallpaper.daily) { Invoke-Countdown; return }
+    $picture = Get-DailyPicture $Config ([datetime]::UtcNow)
+    $date = $picture.Date.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+    if ($picture.Remove) {
+        Write-Log "The pictures ended on $($Config.wallpaper.daily.removeDate); uninstalling."
+        Start-Uninstall
+        return
+    }
+    if (-not $picture.Path) {
+        Write-Log "No picture for $date; the first is for $($Config.wallpaper.daily.firstDate)."
+        return
+    }
+
+    $image = Get-RemoteImage (Get-RawUrl $Config $picture.Path)
+    if ($null -eq $image) {
+        # The picture shown stays; a later run tries again.
+        Write-Log "The picture for $date, $($picture.Path), could not be downloaded or opened."
+        return
+    }
+    $basePath = Join-Path $ImagesDir 'base-image'
+    [IO.File]::WriteAllBytes($basePath, $image)
+
+    $text = $Config.wallpaper.text
+    if ($text) { $text = $text.Replace('{days}', ([datetime]$Config.wallpaper.targetDate - $picture.Date).Days) }
+    Show-Wallpaper $Config $basePath $text
+    Set-Content -LiteralPath (Join-Path $CacheDir 'shown.txt') -Value "$date $($picture.Path)"
+    Write-Log "Showing the picture for $date."
+}
+
+try {
+    $local = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($local.wallpaper.daily) { Invoke-DailyPicture $local } else { Invoke-Countdown }
 }
 catch {
     Write-Log "Failed: $_"
