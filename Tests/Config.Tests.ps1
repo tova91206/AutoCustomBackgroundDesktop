@@ -60,6 +60,39 @@ Describe 'Test-Config' {
     }
 }
 
+Describe 'Test-Config with a picture for each date' {
+    BeforeAll {
+        function New-DailyConfig {
+            $config = New-TestConfig
+            $daily = '{
+                "imagePath": "backgrounds/{date}.jpg.enc", "firstDate": "2026-12-23", "lastDate": "2027-01-21",
+                "afterImagePath": "backgrounds/after.jpg.enc", "removeDate": "2027-02-21",
+                "sunset": { "latitude": 31.7683, "longitude": 35.2137, "timeZone": "Israel Standard Time" }
+            }' | ConvertFrom-Json
+            $config.wallpaper | Add-Member daily $daily
+            return $config
+        }
+    }
+
+    It 'accepts a complete config' {
+        Test-Config (New-DailyConfig) (New-TestConfig) | Should -BeTrue
+    }
+
+    It 'rejects a config where <Change>' -TestCases @(
+        @{ Change = 'the path has no {date}'; Edit = { param($c) $c.wallpaper.daily.imagePath = 'backgrounds/1.jpg' } }
+        @{ Change = 'the path leaves the folder'; Edit = { param($c) $c.wallpaper.daily.imagePath = '../{date}.jpg' } }
+        @{ Change = 'the after picture leaves the folder'; Edit = { param($c) $c.wallpaper.daily.afterImagePath = '../x.jpg' } }
+        @{ Change = 'the first date is invalid'; Edit = { param($c) $c.wallpaper.daily.firstDate = 'soon' } }
+        @{ Change = 'the remove date is invalid'; Edit = { param($c) $c.wallpaper.daily.removeDate = 'later' } }
+        @{ Change = 'the latitude is not a number'; Edit = { param($c) $c.wallpaper.daily.sunset.latitude = 'north' } }
+        @{ Change = 'the latitude is polar'; Edit = { param($c) $c.wallpaper.daily.sunset.latitude = 80 } }
+    ) {
+        $config = New-DailyConfig
+        & $Edit $config
+        Test-Config $config (New-TestConfig) | Should -BeFalse
+    }
+}
+
 Describe 'Get-DaysRemaining' {
     It 'counts whole days to the target date from <Now>' -TestCases @(
         @{ Now = '2026-04-10T23:59:00'; Expected = 5 }

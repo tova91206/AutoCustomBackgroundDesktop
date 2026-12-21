@@ -15,6 +15,11 @@ function Set-DesktopWallpaper([string]$Path) {
     }
 }
 
+function Get-DesktopWallpaper {
+    # The path of the desktop wallpaper's file, or $null.
+    return (Get-ItemProperty 'HKCU:\Control Panel\Desktop' -Name WallPaper -ErrorAction SilentlyContinue).WallPaper
+}
+
 function Set-LockScreenImage([string]$Path) {
     # Uses the per-user Windows Runtime API; no policies or system files are changed.
     if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
@@ -43,4 +48,4 @@ function Wait-WinRT($Operation, [type]$ResultType) {
     return $task.GetAwaiter().GetResult()
 }
 
-Export-ModuleMember -Function Set-DesktopWallpaper, Set-LockScreenImage
+Export-ModuleMember -Function Set-DesktopWallpaper, Get-DesktopWallpaper, Set-LockScreenImage
