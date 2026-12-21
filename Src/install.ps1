@@ -10,7 +10,9 @@
 #   install.exe -Silent   installs with the time and places in the repository's config.json.
 param(
     [switch]$Silent,
-    # Where to download the repository's ZIP from; by default the branch below on GitHub.
+    # Where to download the repository's ZIP from; by default a "package.zip" beside the
+    # installer if there is one (for networks that block the download), else the branch
+    # below on GitHub.
     [string]$Source
 )
 
@@ -22,6 +24,13 @@ $githubBranchName = 'main'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 'Tls12'
+if (-not $Source) {
+    foreach ($dir in @((Split-Path ([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)), $PSScriptRoot)) {
+        if ($dir -and (Test-Path -LiteralPath (Join-Path $dir 'package.zip') -PathType Leaf)) { $Source = Join-Path $dir 'package.zip'; break }
+    }
+}
+# A package on this computer also holds the pictures, which are installed with the app.
+$LocalPackage = $Source -and $Source -notmatch '^https?://'
 if (-not $Source) { $Source = "https://github.com/$githubUsername/$githubRepoName/archive/refs/heads/$githubBranchName.zip" }
 $AppDir = Join-Path $env:APPDATA '.wallpaper_countdown'
 $LogFile = Join-Path $env:TEMP 'wallpaper_countdown_install.log'
@@ -151,7 +160,8 @@ function Initialize-Installation {
 
 function Install-Files([string]$Zip, [string]$AppDir) {
     # Only the program (the repository's Src folder), not the rest of the repository: the
-    # pictures are downloaded one at a time when they are needed.
+    # pictures are downloaded one at a time when they are needed. From a local package,
+    # its backgrounds folder too: daily_run.ps1 then takes each picture from there.
     $staging = "$AppDir.new"
     try {
         Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
@@ -164,7 +174,8 @@ function Install-Files([string]$Zip, [string]$AppDir) {
         $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
         try {
             foreach ($entry in $archive.Entries) {
-                if ($entry.FullName -notmatch '^[^/\\]+[/\\](Src[/\\].+)$' -or -not $entry.Name) { continue }
+                $wanted = if ($LocalPackage) { '^[^/\\]+[/\\]((Src|backgrounds)[/\\].+)$' } else { '^[^/\\]+[/\\](Src[/\\].+)$' }
+                if ($entry.FullName -notmatch $wanted -or -not $entry.Name) { continue }
                 $target = [IO.Path]::GetFullPath((Join-Path $staging $Matches[1]))
                 if (-not $target.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw "Unsafe path in the download: $($entry.FullName)" }
                 New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
