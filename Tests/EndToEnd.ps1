@@ -66,6 +66,8 @@ function New-Package([int]$DaysAhead, [switch]$Encrypted) {
     # The countdown mode, with a picture that is in the checkout.
     $config.wallpaper.PSObject.Properties.Remove('daily')
     $config.github.imagePath = 'backgrounds/1.jpg'
+    # The wizard's lock screen box starts unticked, as the steps below expect.
+    $config.wallpaper.targets.lockScreen = $false
     $config.wallpaper.targetDate = (Get-Date).AddDays($DaysAhead).ToString('yyyy-MM-dd')
     if ($Encrypted) {
         # The picture is encrypted, as docs/index.html does, and the config names that file.
