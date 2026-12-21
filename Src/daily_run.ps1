@@ -1,4 +1,4 @@
-# Runs every day and at logon (see install.ps1). Refreshes config.json and the base image
+﻿# Runs every day and at logon (see install.ps1). Refreshes config.json and the base image
 # from GitHub, draws the countdown on the image and sets it as the wallpaper. On the
 # target date it uninstalls the app instead. The only pictures kept on the computer are
 # today's, in %TEMP%.
@@ -85,12 +85,12 @@ function Request-Key([byte[]]$Encrypted) {
     return $null
 }
 
-function Get-RemoteImage([string]$Url) {
-    # Returns the image's bytes, or $null. A URL ending in ".enc" is an encrypted image,
+function Open-ImageBytes([byte[]]$Data, [string]$Name) {
+    # Returns the image's bytes, or $null. A name ending in ".enc" is an encrypted image,
     # made with docs/index.html: the stored key opens it, and if it does not, the user is
-    # asked for the key. Any other URL is a plain image.
-    $image = Get-Download $Url
-    if ($null -ne $image -and $Url.EndsWith('.enc', [StringComparison]::OrdinalIgnoreCase)) {
+    # asked for the key. Any other name is a plain image.
+    $image = $Data
+    if ($null -ne $image -and $Name.EndsWith('.enc', [StringComparison]::OrdinalIgnoreCase)) {
         $encrypted = $image
         $image = $null
         if (Test-Path $KeyPath) {
@@ -101,6 +101,33 @@ function Get-RemoteImage([string]$Url) {
     }
 
     if ($null -eq $image -or -not (Test-ImageBytes $image)) { return $null }
+    return , $image
+}
+
+function Get-RemoteImage([string]$Url) {
+    # Returns the downloaded image's bytes, or $null.
+    $image = Open-ImageBytes (Get-Download $Url) $Url
+    if ($null -eq $image) { return $null }
+    return , $image
+}
+
+function Get-PictureImage($Config, [string]$Path) {
+    # Returns a dated picture's bytes, or $null. A picture installed with the app (from a
+    # local package, in the app folder under the same path as in the repository) is used
+    # as it is, with nothing downloaded: for networks that block downloads of images.
+    # Otherwise it is downloaded from the repository.
+    $safe = Get-SafeImagePath $Path
+    if ($safe) {
+        $local = Join-Path $AppDir ($safe -replace '/', [IO.Path]::DirectorySeparatorChar)
+        if (Test-Path -LiteralPath $local -PathType Leaf) {
+            Write-Log "Using the installed picture $safe."
+            $image = Open-ImageBytes ([IO.File]::ReadAllBytes($local)) $safe
+            if ($null -eq $image) { return $null }
+            return , $image
+        }
+    }
+    $image = Get-RemoteImage (Get-RawUrl $Config $Path)
+    if ($null -eq $image) { return $null }
     return , $image
 }
 
@@ -188,7 +215,7 @@ function Invoke-DailyPicture($Config) {
         return
     }
 
-    $image = Get-RemoteImage (Get-RawUrl $Config $picture.Path)
+    $image = Get-PictureImage $Config $picture.Path
     if ($null -eq $image) {
         # The picture shown stays; a later run tries again.
         Write-Log "The picture for $date, $($picture.Path), could not be downloaded or opened."
