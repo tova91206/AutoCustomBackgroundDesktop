@@ -14,7 +14,7 @@
     "time": "16:20",
     "daily": {
       "imagePath": "backgrounds/{date}.jpg.enc",
-      "firstDate": "2026-12-22",
+      "firstDate": "2026-12-23",
       "lastDate": "2027-01-21",
       "afterImagePath": "backgrounds/after.jpg.enc",
       "removeDate": "2027-02-21",
