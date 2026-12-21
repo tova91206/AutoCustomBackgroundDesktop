@@ -22,7 +22,8 @@
         "latitude": 31.7683,
         "longitude": 35.2137,
         "timeZone": "Israel Standard Time"
-      }
+      },
+      "saturdayAtMidnight": true
     },
     "targets": {
       "desktop": true,

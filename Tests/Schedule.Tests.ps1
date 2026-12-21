@@ -60,6 +60,25 @@ Describe 'Get-DailyPicture' {
         $picture.Remove | Should -Be $Remove
     }
 
+    It 'with saturdayAtMidnight at <Now> UTC shows <Date>' -TestCases @(
+        # Friday 25/12 still changes at sunset (about 14:42 UTC).
+        @{ Now = '2026-12-25 14:50'; Date = '2026-12-26' }
+        # Saturday 26/12: the picture of Saturday stays after sunset, until midnight in Israel (22:00 UTC).
+        @{ Now = '2026-12-26 15:30'; Date = '2026-12-26' }
+        @{ Now = '2026-12-26 21:50'; Date = '2026-12-26' }
+        @{ Now = '2026-12-26 22:10'; Date = '2026-12-27' }
+        # Sunday changes at sunset again.
+        @{ Now = '2026-12-27 15:00'; Date = '2026-12-28' }
+    ) {
+        $config = New-TestConfig
+        $config.wallpaper.daily | Add-Member saturdayAtMidnight $true
+        (Get-DailyPicture $config (ConvertTo-Utc $Now)).Date | Should -Be ([datetime]$Date)
+    }
+
+    It 'without saturdayAtMidnight changes on Saturday at sunset' {
+        (Get-DailyPicture (New-TestConfig) (ConvertTo-Utc '2026-12-26 15:30')).Date | Should -Be ([datetime]'2026-12-27')
+    }
+
     It 'without sunset changes the picture at midnight' {
         $config = New-TestConfig -NoSunset
         Mock Find-TimeZone { [TimeZoneInfo]::Utc } -ModuleName Schedule

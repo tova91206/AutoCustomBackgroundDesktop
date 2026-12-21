@@ -1,6 +1,8 @@
 # The daily-image mode: config.json's wallpaper.daily names a picture for each date, and
 # the picture of a date is shown from the sunset of the evening before, like a Hebrew
-# day. Without "sunset" the picture changes at midnight.
+# day. Without "sunset" the picture changes at midnight. With "saturdayAtMidnight" the
+# picture of Saturday stays until midnight, and Sunday's picture comes then instead of at
+# sunset on Saturday.
 #
 #   "daily": {
 #     "imagePath": "backgrounds/{date}.jpg.enc",   {date} is yyyy-MM-dd
@@ -8,7 +10,8 @@
 #     "lastDate": "2027-01-21",                    the last dated picture
 #     "afterImagePath": "backgrounds/after.jpg.enc", shown after lastDate (optional)
 #     "removeDate": "2027-02-21",                  the app uninstalls itself when this date begins
-#     "sunset": { "latitude": 31.7683, "longitude": 35.2137, "timeZone": "Israel Standard Time" }
+#     "sunset": { "latitude": 31.7683, "longitude": 35.2137, "timeZone": "Israel Standard Time" },
+#     "saturdayAtMidnight": true                    optional
 #   }
 
 function Get-SunsetUtc([datetime]$Date, [double]$Latitude, [double]$Longitude) {
@@ -54,10 +57,13 @@ function Find-TimeZone([string]$Id) {
 
 function Get-PictureDate($Config, [datetime]$NowUtc) {
     # The date whose picture is shown at $NowUtc: the local date, or the next one from
-    # sunset on.
+    # sunset on (but not on Saturday with saturdayAtMidnight).
     $sunset = $Config.wallpaper.daily.sunset
     $zone = Find-TimeZone $(if ($sunset) { $sunset.timeZone })
     $today = [TimeZoneInfo]::ConvertTimeFromUtc($NowUtc, $zone).Date
+    if ($Config.wallpaper.daily.saturdayAtMidnight -eq $true -and $today.DayOfWeek -eq 'Saturday') {
+        return $today
+    }
     if ($sunset -and $NowUtc -ge (Get-SunsetUtc $today ([double]$sunset.latitude) ([double]$sunset.longitude))) {
         return $today.AddDays(1)
     }
